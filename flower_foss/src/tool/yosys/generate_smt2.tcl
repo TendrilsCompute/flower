@@ -4,7 +4,8 @@
 # - params: a list of read_slang arguments setting parameters, e.g. `-G Depth=5`
 # - props: a list of property files
 # - smt2: the SMT2 file to write
-proc generate_smt2 {top flist params props smt2} {
+# - covers: keep cover properties, for checking their reachability
+proc generate_smt2 {top flist params props smt2 {covers 0}} {
   yosys echo on
 
   # parse SystemVerilog using the slang plugin
@@ -40,8 +41,12 @@ proc generate_smt2 {top flist params props smt2} {
   # - replace all clocked flip-flops with $ff cells (implicit global clock)
   yosys formalff -setundef -clk2ff -ff2anyinit -hierarchy
 
-  # remove liveness, fairness and cover properties
-  yosys chformal -live -fair -cover -remove
+  # remove liveness and fairness properties, and cover properties unless they're checked
+  if {$covers} {
+    yosys chformal -live -fair -remove
+  } else {
+    yosys chformal -live -fair -cover -remove
+  }
 
   # clean up unused wires and cells
   yosys opt_clean

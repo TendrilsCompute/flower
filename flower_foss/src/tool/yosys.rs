@@ -36,19 +36,38 @@ impl<'a> Formal<'a> {
     format!("{}.smt2", self.design.top)
   }
 
+  /// The SMT2 file [`Self::cover_smt2`] writes in its node's directory.
+  pub fn cover_smt2_file(&self) -> String {
+    format!("{}_cover.smt2", self.design.top)
+  }
+
   /// Converts the design and its properties into an SMT2 model of their state transitions.
   pub fn smt2(&self, flist_path: impl Into<Utf8PathBuf>) -> ConstructionResult<Node> {
+    self.smt2_node(flist_path, false)
+  }
+
+  /// Like [`Self::smt2`], but keeps the cover properties for [`Self::cover`].
+  pub fn cover_smt2(&self, flist_path: impl Into<Utf8PathBuf>) -> ConstructionResult<Node> {
+    self.smt2_node(flist_path, true)
+  }
+
+  fn smt2_node(
+    &self,
+    flist_path: impl Into<Utf8PathBuf>,
+    covers: bool,
+  ) -> ConstructionResult<Node> {
     let flist_path = flist_path.into();
     let top = self.design.top;
 
     let props: Vec<_> = self.config.props.iter().map(|path| format!("{{{path}}}")).collect();
     let params: Vec<_> =
       self.design.param_overrides().map(|param| format!("-G {{{param}}}")).collect();
+    let smt2_file = if covers { self.cover_smt2_file() } else { self.smt2_file() };
     let config = format!(
-      "source {SCRIPT_FILE}\ngenerate_smt2 {{{top}}} {{{flist_path}}} [list {}] [list {}] {{{}}}\n",
+      "source {SCRIPT_FILE}\ngenerate_smt2 {{{top}}} {{{flist_path}}} [list {}] [list {}] {{{smt2_file}}} {}\n",
       params.join(" "),
       props.join(" "),
-      self.smt2_file(),
+      u8::from(covers),
     );
 
     let yosys = ExternalCommand {
@@ -72,14 +91,23 @@ impl<'a> Formal<'a> {
   /// Checks the SMT2 model written by the [`Self::smt2`] node,
   /// with bounded model checking or, if `induction`, k-induction.
   pub fn check(&self, smt2: &NodeRef, induction: bool) -> ConstructionResult<Node> {
+    self.smtbmc(smt2.file(self.smt2_file()), induction.then_some("-i"))
+  }
+
+  /// Checks that every cover property in the SMT2 model written by the [`Self::cover_smt2`] node
+  /// is reachable within the configured number of steps, dumping a trace for each one.
+  pub fn cover(&self, smt2: &NodeRef) -> ConstructionResult<Node> {
+    self.smtbmc(smt2.file(self.cover_smt2_file()), Some("-c"))
+  }
+
+  fn smtbmc(&self, smt2: Utf8PathBuf, mode: Option<&str>) -> ConstructionResult<Node> {
     let top = self.design.top;
-    let smt2 = smt2.file(self.smt2_file());
     let steps = self.config.steps.to_string();
 
     let dumps =
       [("--dump-vcd", "vcd"), ("--dump-yw", "yw"), ("--dump-vlogtb", "v"), ("--dump-smtc", "smtc")];
-    let args = induction
-      .then_some("-i".into())
+    let args = mode
+      .map(Value::from)
       .into_iter()
       .chain(["-t", &steps, "--noprogress"].map(Value::from))
       .chain(dumps.into_iter().flat_map(|(flag, ext)| [flag.into(), format!("{top}.{ext}").into()]))
