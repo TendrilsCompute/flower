@@ -96,6 +96,8 @@ fn formal_flows(
   let smt2 = flow.add_after("formal_smt2", formal.smt2(flist_file)?, [lints])?;
   let bmc = flow.add("formal_bmc", formal.check(&smt2, false)?)?;
   let induction = flow.add("formal_induction", formal.check(&smt2, true)?)?;
-  flow.collect("formal", [&bmc, &induction])?;
+  let cover_smt2 = flow.add_after("formal_cover_smt2", formal.cover_smt2(flist_file)?, [lints])?;
+  let cover = flow.add("formal_cover", formal.cover(&cover_smt2)?)?;
+  flow.collect("formal", [&bmc, &induction, &cover])?;
   Ok(())
 }
